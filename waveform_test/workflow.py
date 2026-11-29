@@ -56,7 +56,8 @@ def run_waveform_test(output_directory: str | None = None, resource: str | None 
                 summary = analyze(csv, report, threshold_v, stage_gap_s, packet_gap_s, stages,
                                   baseline_v, screen, durations_file, profile_file,
                                   volts_per_div=info.get("volts_per_div"),
-                                  peak_detect="PEAKDETECT" in info.get("raw_preamble","").upper().split(","))
+                                  peak_detect=("PEAKDETECT" in info["raw_preamble"].upper().split(",")
+                                               if info.get("raw_preamble") else None))
             except (ValueError, OSError, RuntimeError, ImportError) as error:
                 result.update(status="needs_review", reason=str(error))
             else:

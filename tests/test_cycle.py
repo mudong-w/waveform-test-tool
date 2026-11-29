@@ -5,10 +5,45 @@ import unittest
 from unittest.mock import patch
 import numpy as np
 from waveform_test.demo import demo
-from waveform_test.analysis import read_trace, find_cycle, pulse_metrics, pulse_measurements
+from waveform_test.analysis import read_trace, find_cycle, identify_cycle, pulse_metrics, pulse_measurements
 
 
 class PulseRecordTest(unittest.TestCase):
+    def test_phase_order_with_automatic_and_explicit_gap(self):
+        dt = .0001
+        t = np.arange(770)*dt
+        baseline = 3.
+        voltage = np.full(len(t), baseline)
+        for n, start in enumerate(range(0, len(t), 100)):
+            sign = (-1)**n
+            voltage[start:start+4] += sign*8
+            voltage[start+5:start+10] -= sign*5
+        for gap in (.35, .004):
+            parts, repeat, _, phase = identify_cycle(t,voltage,dt,2,gap,None,baseline)
+            self.assertEqual([name for name,_,_ in parts], ["t1","t2"])
+            self.assertEqual(parts[-1][2]-parts[0][1],200)
+            self.assertGreater(repeat,parts[-1][2])
+            self.assertEqual([p["leading_polarity"] for p in phase["pulses"]],[1,-1])
+            self.assertAlmostEqual(phase["pulse_rate_hz"],100)
+            self.assertEqual(phase["pulses"][0]["pulse_vpp"],13)
+            with self.assertRaises(ValueError):
+                find_cycle(t,voltage,dt,2,gap,1,baseline)
+        # Same-polarity bipolar pulses really do repeat after one spacing.
+        for start in range(100, len(t), 200):
+            voltage[start:start+10] = 2*baseline-voltage[start:start+10]
+        parts, _, _, phase = identify_cycle(t,voltage,dt,2,.004,None,baseline)
+        self.assertIsNone(phase)
+        self.assertEqual(parts[-1][2]-parts[0][1],100)
+
+    def test_opposite_phase_is_insufficient_recurrence(self):
+        t = np.arange(240)*.0001
+        voltage = np.zeros(len(t))
+        for start, sign in [(0,-1),(100,1),(200,-1)]:
+            voltage[start:start+4] = sign*8
+            voltage[start+4:start+8] = -sign*5
+        with self.assertRaises(ValueError):
+            find_cycle(t,voltage,.0001,2,.004,None,0)
+
     def test_packet_average_reduces_sample_grid_bias(self):
         dt = .001
         samples = np.arange(1600)

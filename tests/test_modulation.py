@@ -7,6 +7,28 @@ from waveform_test.nominal import report_durations
 
 
 class ModulationTest(unittest.TestCase):
+    def test_pause_quantization_and_composite_sum(self):
+        dt = .0025
+        outputs = [21.735,9.55,6.0475,13.0525,17.05,23.96]
+        for gaps in ([4.0825,1.1475,.8675,1.2425,.8375,.8925],
+                     [4.065,1.152,.88,1.24,.835,.89]):
+            with self.subTest(gaps=gaps):
+                parts = []
+                index = 0
+                for n,(pause,output) in enumerate(zip(gaps,outputs),1):
+                    start = index+round(pause/dt)
+                    end = start+round(output/dt)
+                    parts.extend([(f"gap{n}",index,start),(f"t{n}",start,end)])
+                    index = end
+                basis = {}
+                times = report_durations(parts,dt,False,basis=basis)
+                self.assertEqual([times[f"gap{n}"] for n in range(1,7)],[4,1,1,1,1,1])
+                self.assertEqual(sum(times.values()),100)
+                self.assertEqual(basis["gap2"]["method"],"shared_pause_nominal")
+
+        values = report_durations([("gap1",0,1640),("t1",1640,3273)],dt,False)
+        self.assertEqual(values,{"gap1":4.1,"t1":4.1})
+
     def test_pause_families_and_independent_cycle_sum(self):
         def durations(gaps):
             parts = []

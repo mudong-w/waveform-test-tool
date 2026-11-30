@@ -10,18 +10,31 @@ def near_grid(value, step, tolerance, fallback):
     return fallback
 
 
-def report_durations(parts, dt, alternating):
+def report_durations(parts, dt, alternating, *, basis=None):
     times = {key: (j-i)*dt for key,i,j in parts}
     result = {}
     for key,value in times.items():
+        decision = {}
         if alternating:
             ms = value*1000
             adopted = near_grid(ms, .5, min(.12, .015*ms), round(ms,1))/1000
+            decision["method"] = "phase_timing_ms"
         else:
-            # Preserve ambiguous boundaries for review on composite sweeps.
-            tolerance = min(.25, max(.055,.02*value))
-            adopted = near_grid(value,.5,tolerance,round(value,1)) if value>=.1 else round(value,4)
+            # A threshold-defined pause has two sampled edges. Their relative
+            # quantization can shift the measured duration by one sample.
+            allowance = min(dt,.005) if key.startswith("gap") else 0.
+            tolerance = min(.25, max(.055,.02*value)+allowance)
+            grid = round(value/.5)*.5
+            if value>=.1 and grid>0 and abs(grid-value)<=tolerance:
+                adopted = grid
+                decision["method"] = "half_second_grid"
+            else:
+                adopted = round(value,1) if value>=.1 else round(value,4)
+                decision["method"] = "measured_rounded"
+            decision.update(grid_s=grid, tolerance_s=tolerance, sample_allowance_s=allowance)
         result[key] = adopted if adopted>0 else value
+        if basis is not None:
+            basis[key] = decision
     # Adjacent stages with slow edges can scatter measured pauses around a
     # shared nominal duration. Pool only close pauses bracketing the same
     # grid line; leave distinctly repeated shorter/longer classes intact.
@@ -38,9 +51,20 @@ def report_durations(parts, dt, alternating):
             continue
         split = int(np.argmax(np.diff(values)))+1
         low,high = values[:split],values[split:]
-        distinct = min(len(low),len(high))>=2 and min(high)-max(low)>3*max(np.ptp(low),np.ptp(high),2*dt)
+        # At one-decimal report precision, a marginal split inside the
+        # scatter band is insufficient evidence for two nominal pauses.
+        width = max(np.ptp(low),np.ptp(high),2*dt)
+        separation = min(high)-max(low)
+        distinct = min(len(low),len(high))>=2 and separation>3*width+.05
         if not distinct:
             result.update({key:nominal for key,_ in members})
+        if basis is not None:
+            keys = [key for key,_ in members]
+            for key in keys:
+                basis[key].update(family_members=keys, family_grid_s=nominal,
+                                  split_separation_s=float(separation), split_threshold_s=float(3*width+.05))
+                if not distinct:
+                    basis[key]["method"] = "shared_pause_nominal"
     return result
 
 

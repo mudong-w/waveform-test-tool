@@ -165,7 +165,10 @@ def analyze(csv_path,out,threshold,gap,packet_gap,stages,baseline,screen=None,du
         raise ValueError("时长校准键应与当前 gap1、t1 等阶段一致")
     profiles = read_profiles(profile, [key for key,_,_ in parts if key.startswith("t")])
     supplied_profiles = {k: dict(v) for k,v in profiles.items()}
-    durations_s = report_durations(parts,dt,phase is not None)
+    duration_basis = {}
+    durations_s = report_durations(parts,dt,phase is not None,basis=duration_basis)
+    for key in settings:
+        duration_basis[key].update(automatic_s=durations_s[key], final_source="durations_file")
     durations_s.update(settings)
     packet_summary = {}
     adopted = {}
@@ -285,7 +288,8 @@ def analyze(csv_path,out,threshold,gap,packet_gap,stages,baseline,screen=None,du
     report = dict(measured_period_s=sum(r["measured_s"] for r in rows),period_s=cursor,
                   visible_next_output_s=visible,sample_rate_hz=1/dt,threshold_v=threshold,
                   baseline_v=baseline,stage_gap_s=gap,packet_gap_s=packet_gap,overrides=settings,
-                  screen_source="instrument" if screen else "samples",segments=rows)
+                  screen_source="instrument" if screen else "samples",segments=rows,
+                  duration_basis=duration_basis)
     if supplied_profiles:
         report["reviewed_profiles"] = supplied_profiles
     nominal = dict(period_s=cursor,durations_s=durations_s,profiles=profiles,packets=packet_summary)

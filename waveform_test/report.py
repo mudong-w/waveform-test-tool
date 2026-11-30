@@ -12,7 +12,7 @@ from openpyxl.drawing.image import Image as SheetImage
 from .analysis import read_trace, identify_cycle, pulse_measurements
 from .storage import write_json
 from .profiles import active_windows, describe_profile, range_label, read_profiles, report_points
-from .nominal import packet_levels, phase_values, report_durations, voltage_level
+from .nominal import packet_duration_basis, packet_levels, phase_values, report_durations, voltage_level
 from .modulation import covers_stage, window_profile
 from .peak_frequency import frequency_windows, pulses_cross_pause, recover_frequency_windows, resolved_intervals
 
@@ -195,6 +195,11 @@ def analyze(csv_path,out,threshold,gap,packet_gap,stages,baseline,screen=None,du
             if (len(periods)<2 or np.any(abs(periods*group-1)>.22)
                     or (peak_detect is not False and pulses_cross_pause(source,dt,threshold,baseline,windows))):
                 windows = group = packet_hz = None
+        if windows and key not in settings and measured >= .5:
+            evidence = packet_duration_basis(windows, measured, dt, group)
+            if evidence:
+                duration = durations_s[key] = evidence["grid_s"]
+                duration_basis[key] = evidence
         curves = profiles.get(key, {})
         estimates = []
         method = "unresolved"

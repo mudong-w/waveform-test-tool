@@ -9,6 +9,45 @@ from waveform_test.analysis import CycleUnconfirmed, read_trace, find_cycle, ide
 
 
 class PulseRecordTest(unittest.TestCase):
+    def test_multistage_start_survives_screen_rotation_or_requests_review(self):
+        # From the same periodic source, present every screen phase. A short
+        # internal pause must never become gap1 simply because it recurs.
+        frame = np.concatenate([np.r_[np.zeros(g),np.full(w,level)]
+                                for g,w,level in ((50,130,3),(10,90,5),(10,100,7),(10,140,4))])
+        period = len(frame)
+        source = np.tile(frame,4)
+        passed = reviewed = 0
+        for offset in range(0,period,5):
+            v = source[offset:offset+int(1.85*period)]
+            with self.subTest(offset=offset):
+                try:
+                    parts,_,_,_ = identify_cycle(np.arange(len(v))*.01,v,.01,1,.08,None,0)
+                except CycleUnconfirmed:
+                    reviewed += 1
+                else:
+                    self.assertEqual((parts[0][1]+offset)%period,0)
+                    self.assertEqual(parts[0][2]-parts[0][1],50)
+                    self.assertEqual(parts[-1][2]-parts[0][1],period)
+                    passed += 1
+        self.assertGreater(passed,0)
+        self.assertGreater(reviewed,0)
+        # The long pause is only present once here, with multiple recurring
+        # internal pauses and enough context to estimate the entire period.
+        v = source[90:90+int(1.75*period)]
+        with self.assertRaises(CycleUnconfirmed) as result:
+            identify_cycle(np.arange(len(v))*.01,v,.01,1,.08,None,0)
+        observations = result.exception.observations
+        self.assertIsNone(observations["period_s"])
+        self.assertAlmostEqual(observations["candidate_period_s"],period*.01)
+        self.assertEqual(len(observations["candidate_start_gaps"]),1)
+        self.assertEqual(observations["candidate_start_gaps"][0]["duration_s"],.5)
+
+    def test_equivalent_pauses_do_not_set_the_stage_numbers(self):
+        blocks = [np.r_[np.zeros(50),np.full(100,level)] for level in (3,8,5)]
+        v = np.tile(np.concatenate(blocks),3)
+        with self.assertRaisesRegex(CycleUnconfirmed,"不能唯一定位起点"):
+            identify_cycle(np.arange(len(v))*.01,v,.01,1,.2,None,0)
+
     def test_local_repeats_in_a_composite_record(self):
         from waveform_test.workflow import run_waveform_test
         # X A B A A A: the right side and a hand-picked first A look alike.

@@ -17,6 +17,32 @@ def half_second_duration(value):
     return floor(2*round(value,9)+.5)/2
 
 
+def packet_duration_basis(windows, measured, dt, group_hz):
+    """Use counted packets as an independent check on an ambiguous grid choice."""
+    count = len(windows)
+    nominal_hz = round(group_hz)
+    if count < 3 or nominal_hz < 1:
+        return None
+    periods = np.diff([left for left, _ in windows]) * measured
+    spacing = float(np.mean(periods))
+    measured_hz = 1 / spacing
+    if (abs(measured_hz - nominal_hz) > .025 * nominal_hz or
+            np.max(abs(periods - spacing)) > max(2 * dt, .08 * spacing)):
+        return None
+    # A complete number of nominal group periods must land exactly on the
+    # report grid. The last active packet can end before its period is over.
+    if (2 * count) % nominal_hz:
+        return None
+    candidate = count / nominal_hz
+    if (candidate == half_second_duration(measured) or
+            abs(candidate - measured) > min(.35, .02 * candidate) or
+            half_second_duration(measured * measured_hz / nominal_hz) != candidate):
+        return None
+    return dict(method="packet_count_duration", grid_s=candidate, packet_count=count,
+                measured_group_hz=measured_hz, nominal_group_hz=nominal_hz,
+                nearest_half_s=half_second_duration(measured))
+
+
 def report_durations(parts, dt, alternating, *, basis=None, overrides=None):
     result = {}
     overrides = overrides or {}

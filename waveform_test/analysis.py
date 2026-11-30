@@ -97,8 +97,8 @@ def alternating_cycle(active, signal, dt, stages):
 class CycleUnconfirmed(ValueError):
     """The samples are available, but a full modulation period is unresolved."""
 
-    def __init__(self, spans, length, dt, gap):
-        super().__init__("整轮周期 T 未确认。请在已保存的记录中复核有辨识度的段序、幅频变化或相序；局部重复可单独记录。")
+    def __init__(self, spans, length, dt, gap, reason=None):
+        super().__init__(reason or "整轮周期 T 未确认。请在已保存的记录中复核有辨识度的段序、幅频变化或相序；局部重复可单独记录。")
         self.observations = {
             "period_s": None, "time_origin": "首个采样点", "stage_gap_s": gap,
             "note": "按阈值划出的可见输出区间，首末区间可能被截断；区间数不代表模式数。",
@@ -107,6 +107,8 @@ class CycleUnconfirmed(ValueError):
                 {"start_s": float(i*dt), "end_s_exclusive": float(j*dt),
                  "visible_duration_s": float((j-i)*dt)} for i,j in spans],
         }
+        if reason:
+            self.observations["reason"] = reason
 
 
 def plateau_cycle(signal, active, threshold, stages):
@@ -239,7 +241,18 @@ def identify_cycle(t, v, dt, threshold, gap, stages, baseline):
             continue
         if count>1 and not distinct_transitions(signal,spans,gaps,count,dt,threshold):
             continue
-        for i in sorted(range(len(gaps)-count),key=lambda k:-gaps[k]):
+        # Infer the phase from every observed transition, including a long
+        # pause seen only once. Cropping must never rotate the stage names.
+        phase = 0
+        if count > 1:
+            by_phase = [gaps[k::count] for k in range(count)]
+            phase = int(np.argmax([np.median(group) for group in by_phase]))
+            shortest_anchor = float(min(by_phase[phase]))
+            longest_other = max(float(max(group)) for k,group in enumerate(by_phase) if k != phase)
+            if shortest_anchor-longest_other <= max(4*dt, .1*shortest_anchor):
+                raise CycleUnconfirmed(spans,len(t),dt,gap,
+                    "段序存在重复，但各相位的停顿不能唯一定位起点。请用已知的模式起始特征复核段序。")
+        for i in range(phase,len(gaps)-count,count):
             j = i+count
             recurrence = (spans[j+1][1]-spans[j+1][0])*dt
             if recurrence >= min(.25,.5*(spans[i+1][1]-spans[i+1][0])*dt):
@@ -248,6 +261,14 @@ def identify_cycle(t, v, dt, threshold, gap, stages, baseline):
                     parts.extend([(f"gap{k-i+1}",spans[k][1],spans[k+1][0]),
                                   (f"t{k-i+1}",*spans[k+1])])
                 return parts,spans[j+1][0],recurrence,None
+        if count > 1:
+            error = CycleUnconfirmed(spans,len(t),dt,gap,
+                "已找到候选重复段序，当前帧未收全起始长停顿、整轮及下一轮可辨输出。请补采覆盖这些特征的长记录。")
+            error.observations.update(candidate_stages=int(count), candidate_period_s=float(
+                np.median([(spans[k+count][1]-spans[k][1])*dt for k in range(len(gaps)-count)])),
+                candidate_start_gaps=[{"start_s": spans[k][1]*dt, "duration_s": float(gaps[k])}
+                                      for k in range(phase,len(gaps),count)])
+            raise error
     raise CycleUnconfirmed(spans,len(t),dt,gap)
 
 

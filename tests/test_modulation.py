@@ -3,10 +3,25 @@ import unittest
 import numpy as np
 
 from waveform_test.modulation import window_profile
-from waveform_test.nominal import report_durations
+from waveform_test.nominal import packet_duration_basis, report_durations
 
 
 class ModulationTest(unittest.TestCase):
+    def test_counted_packets_support_duration_on_both_captures(self):
+        def windows(measured, count):
+            starts = np.linspace(0, measured-.10, count)
+            return [(s/measured, (s+.10)/measured) for s in starts]
+        for measured in (20.2575, 20.3100):
+            evidence = packet_duration_basis(windows(measured, 100), measured, .0025, 4.94)
+            self.assertEqual(evidence["grid_s"], 20.)
+            self.assertEqual(evidence["nearest_half_s"], 20.5)
+        self.assertIsNone(packet_duration_basis(windows(20.49, 100), 20.49, .0025, 4.94))
+        self.assertIsNone(packet_duration_basis(windows(20.31, 101), 20.31, .0025, 5.))
+        irregular = windows(20.31, 100)
+        left, right = irregular[50]
+        irregular[50] = (left+.005, right+.005)
+        self.assertIsNone(packet_duration_basis(irregular, 20.31, .0025, 4.94))
+
     def test_pause_quantization_and_composite_sum(self):
         dt = .0025
         outputs = [21.735,9.55,6.0475,13.0525,17.05,23.96]

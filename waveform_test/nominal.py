@@ -82,22 +82,35 @@ def packet_levels(source, windows, dt, estimates, packet_hz):
     gap = float(np.median(pauses))
     summary = dict(measured_gap_s=gap, gap_s=near_grid(gap,.1,min(.01,.1*gap),round(gap,4)))
     curves = {}
-    def constant(key, values, nominal):
-        center = np.median(values)
-        outside = abs(values-center)>.05*center
-        # Permit an isolated quantization outlier in a long train; preserve
-        # a consecutive excursion or a broad distribution as measured.
-        if (len(values)>=3 and np.mean(outside)<=.02 and not np.any(outside[:-1]&outside[1:])
-                and np.max(abs(values-center))<=.1*center):
-            curves[key] = [[0,nominal],[1,nominal]]
+    def stable(values, center, outside, allowed_fraction):
+        return (len(values)>=3 and np.mean(outside)<=allowed_fraction
+                and not np.any(outside[:-1]&outside[1:])
+                and np.max(abs(values-center))<=.1*center)
     # Require both repeatable packet extrema and stable subwindows. A ramp
     # inside a long packet must survive even if all packet peaks are equal.
     levels = np.array([float(np.ptp(chunk)) for a,b in edges for chunk in
                        np.array_split(source[a:b],max(1,round((b-a)*dt/.1)))])
-    constant("amplitude_vpp",levels,nominal_level(float(np.median(levels)),False))
+    amp = float(np.median(levels))
+    if stable(levels,amp,abs(levels-amp)>.05*amp,.02):
+        nominal = nominal_level(amp,False)
+        curves["amplitude_vpp"] = [[0,nominal],[1,nominal]]
     if estimates:
-        rates = np.array([y for _,y in estimates])
-        rate = float(np.mean(rates))
-        if packet_hz is None or abs(rate-packet_hz)<=.05*rate:
-            constant("frequency_hz",rates,near_grid(rate,10,min(5,.04*rate),round(rate)))
+        times,rates = np.asarray(estimates).T
+        rate = float(np.median(rates))
+        outside = abs(rates-rate)>.05*rate
+        # A few sampled packets cannot establish a plateau for a whole train.
+        # Work in sample indices to avoid rounding times at an onset down.
+        samples = np.rint(times/dt).astype(int)
+        ids = np.searchsorted(edges[:,0],samples,side="right")-1
+        inside = (ids>=0) & (samples<edges[ids,1])
+        covered = len(np.unique(ids[inside]))
+        supported = (inside.all() and covered>=.95*len(edges)
+                     and (packet_hz is None or abs(rate-packet_hz)<=.05*rate)
+                     and stable(rates,rate,outside,.05))
+        summary["frequency_check"] = dict(
+            median_hz=rate, windows=len(rates), covered_packets=covered,
+            outlier_windows=(np.flatnonzero(outside)+1).tolist(), stable=bool(supported))
+        if supported:
+            nominal = near_grid(rate,10,min(5,.04*rate),round(rate))
+            curves["frequency_hz"] = [[0,nominal],[1,nominal]]
     return curves, summary

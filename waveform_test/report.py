@@ -208,7 +208,8 @@ def analyze(csv_path,out,threshold,gap,packet_gap,stages,baseline,screen=None,du
                 if windows is None and not covers_stage(estimates,measured):
                     estimates = recover_frequency_windows(source,dt,threshold,baseline,packet_gap,estimates)
             else:
-                estimates = resolved_intervals(np.asarray(ft)-t[i],hz,dt)
+                bounds = np.asarray(windows)*measured if windows is not None else None
+                estimates = resolved_intervals(np.asarray(ft)-t[i],hz,dt,bounds)
                 if estimates:
                     method = "resolved_pulse_intervals"
             if estimates:

@@ -94,12 +94,22 @@ def pulses_cross_pause(volts, dt, threshold, baseline, windows):
     return False
 
 
-def resolved_intervals(times, rates, dt):
+def resolved_intervals(times, rates, dt, packet_bounds=None):
     """Summarize contiguous, sufficiently resolved intervals over elapsed time."""
     times, rates = np.asarray(times), np.asarray(rates)
     if not len(times):
         return []
     result = []
+    if packet_bounds is not None:
+        # Interval timestamps are midpoints. Both pulse onsets must be
+        # inside this packet before any intervals are averaged together.
+        for start,end in packet_bounds:
+            lo,hi = np.searchsorted(times,[start,end])
+            x,y = times[lo:hi],rates[lo:hi]
+            half = .5/y
+            inside = (x-half>=start-dt*1e-5) & (x+half<end)
+            result.extend(resolved_intervals(x[inside],y[inside],dt))
+        return result
     for ids in np.split(np.arange(len(times)), np.flatnonzero(np.diff(times)>.22)+1):
         bins = ((times[ids]-times[ids[0]])/.22).astype(int)
         for window in np.split(ids, np.flatnonzero(np.diff(bins))+1):

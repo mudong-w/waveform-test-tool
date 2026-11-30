@@ -7,6 +7,13 @@ from waveform_test.modulation import window_profile
 
 
 class PeakDetectTest(unittest.TestCase):
+    def test_interval_fallback_keeps_packets_separate(self):
+        # A 20 ms interval centered at 75 ms crosses the first packet end.
+        times = [.01,.03,.05,.075,.175,.185,.195,.205]
+        rates = [50,50,50,50,100,100,100,100]
+        points = resolved_intervals(times,rates,.001,[(0,.08),(.17,.25)])
+        np.testing.assert_allclose(points,[(.03,50),(.19,100)])
+
     def test_weak_pulses_restore_plateau_but_silence_remains_unresolved(self):
         dt = .0025
         v = np.zeros(3200)

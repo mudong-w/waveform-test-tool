@@ -41,6 +41,23 @@ class ReviewedProfilesTest(unittest.TestCase):
         rising = [(t,rate+3*i) for i,(t,rate) in enumerate(rates)]
         self.assertNotIn("frequency_hz",packet_levels(source,windows,.001,rising,105)[0])
 
+    def test_packet_frequency_isolated_windows_and_real_changes(self):
+        packet = np.r_[np.tile([-15.,15.],40),np.zeros(90)]
+        source = np.tile(packet,100)
+        windows = [(k/100,(k+80/170)/100) for k in range(100)]
+        times = np.arange(100)*.17+.04
+        def check(indices, value=120.88, center=115., count=100):
+            rates = np.full(count,center)
+            rates[np.array(indices,dtype=int)-1] = value
+            return packet_levels(source,windows,.001,list(zip(times,rates)),center)
+        curves,summary = check([6,43,100])
+        self.assertEqual(curves["frequency_hz"],[[0,115],[1,115]])
+        self.assertEqual(summary["frequency_check"]["outlier_windows"],[6,43,100])
+        self.assertEqual(summary["frequency_check"]["covered_packets"],100)
+        self.assertEqual(check([],center=85)[0]["frequency_hz"],[[0,85],[1,85]])
+        for args in (([6,7,100],),([6],132.),([1,9,17,33,64,100],),([],115.,115.,20)):
+            self.assertNotIn("frequency_hz",check(*args)[0])
+
     def test_steps_and_measurement_evidence(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

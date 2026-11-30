@@ -4,7 +4,7 @@
 
 ## 安装和启用
 
-在连接仪器的电脑上安装 Python 3.10+、可用的 NI-VISA 和 Edge、Chrome 或 Chromium。下载发行页的 waveform-test-plugin.zip 并解压。在解压目录中运行 `python -m pip install 安装包/waveform_test_tool-0.3.5-py3-none-any.whl`。也可以在解压的仓库根目录运行 `python -m pip install .`。确保客户端可找到该环境中的 `waveform-test-mcp` 可执行文件。[发行下载](https://github.com/mudong-w/waveform-test-tool/releases/latest)
+在连接仪器的电脑上安装 Python 3.10+、可用的 NI-VISA 和 Edge、Chrome 或 Chromium。下载发行页的 waveform-test-plugin.zip 并解压。在解压目录中运行 `python -m pip install 安装包/waveform_test_tool-0.3.6-py3-none-any.whl`。也可以在解压的仓库根目录运行 `python -m pip install .`。确保客户端可找到该环境中的 `waveform-test-mcp` 可执行文件。[发行下载](https://github.com/mudong-w/waveform-test-tool/releases/latest)
 
 插件仓库自带 MCP 配置和波形测试技能。支持本地插件的客户端加载仓库目录后启用 waveform-test。其他 MCP 客户端添加一个本地 stdio 服务，命令填写 `waveform-test-mcp` 或其完整路径，参数留空。工具列表应只有 `run_waveform_test`。启用后按用户请求采集。
 
@@ -32,7 +32,7 @@ waveform-test run --csv trace.csv --screen same-frame.bmp --capture-file capture
 {"t1":{"amplitude_vpp":[[0,20],[1,20]],"frequency_hz":[[0,100],[1,100]]}}
 ```
 
-报告对已确认的周期按段选择采用时长，再求和得到 T。邻近同一标称时长的多次停顿可归并，具有两个清晰时长的停顿分别保留。插件从幅度和频率窗口拟合平台、阶跃与扫频，依据重置边缘和组内斜率识别重复包络。短脉冲组独立统计；采样分辨率有限时，可用更高采样率的局部记录复核。首相交替的双相脉冲按同相序复现定周期，分列两相时长、脉冲与整轮峰峰值。显式提供的时长和曲线优先。数据目录的 report.json 并列保存实测和采用值，Excel 的“参数”页显示报告采用值。
+报告对已确认的周期按段选择采用时长，再求和得到 T。普通输出段与停顿达到 0.5 s 时，报告时长采用最近的半秒，正好居中时向上取值。插件从幅度和频率窗口拟合平台、阶跃与扫频，依据重置边缘和组内斜率识别重复包络。短脉冲组独立统计；采样分辨率有限时，可用更高采样率的局部记录复核。首相交替的双相脉冲按同相序复现定周期，分列两相时长、脉冲与整轮峰峰值。显式提供的时长也按上述网格采用，复核曲线优先。数据目录的 report.json 并列保存实测和采用值，Excel 的“参数”页显示报告采用值。
 
 ## 用户收到的结果
 

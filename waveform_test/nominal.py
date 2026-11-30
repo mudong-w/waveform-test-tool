@@ -1,4 +1,6 @@
 """Choose display values from resolved timing, repeated packets and matched phases."""
+from math import floor
+
 import numpy as np
 from .modulation import nominal_level
 
@@ -10,61 +12,44 @@ def near_grid(value, step, tolerance, fallback):
     return fallback
 
 
-def report_durations(parts, dt, alternating, *, basis=None):
-    times = {key: (j-i)*dt for key,i,j in parts}
+def half_second_duration(value):
+    # Remove floating-point noise from sample intervals at exact midpoints.
+    return floor(2*round(value,9)+.5)/2
+
+
+def report_durations(parts, dt, alternating, *, basis=None, overrides=None):
     result = {}
-    for key,value in times.items():
-        decision = {}
+    overrides = overrides or {}
+    for key,i,j in parts:
+        measured = (j-i)*dt
         if alternating:
-            ms = value*1000
-            adopted = near_grid(ms, .5, min(.12, .015*ms), round(ms,1))/1000
-            decision["method"] = "phase_timing_ms"
+            ms = measured*1000
+            automatic = near_grid(ms,.5,min(.12,.015*ms),round(ms,1))/1000
+            method = "phase_timing_ms"
+        elif measured>=.5:
+            automatic = half_second_duration(measured)
+            method = "half_second_grid"
         else:
-            # A threshold-defined pause has two sampled edges. Their relative
-            # quantization can shift the measured duration by one sample.
-            allowance = min(dt,.005) if key.startswith("gap") else 0.
-            tolerance = min(.25, max(.055,.02*value)+allowance)
-            grid = round(value/.5)*.5
-            if value>=.1 and grid>0 and abs(grid-value)<=tolerance:
-                adopted = grid
+            automatic = round(measured,1) if measured>=.1 else round(measured,4)
+            method = "measured_rounded"
+        adopted = automatic if automatic>0 else measured
+        decision = {"method":method}
+        if key in overrides:
+            supplied = float(overrides[key])
+            if not np.isfinite(supplied) or supplied<=0:
+                raise ValueError("校准阶段时长必须是有限正数")
+            decision.update(automatic_s=adopted, supplied_s=supplied, final_source="durations_file")
+            adopted = supplied
+            if not alternating and supplied>=.5:
+                adopted = half_second_duration(supplied)
                 decision["method"] = "half_second_grid"
             else:
-                adopted = round(value,1) if value>=.1 else round(value,4)
-                decision["method"] = "measured_rounded"
-            decision.update(grid_s=grid, tolerance_s=tolerance, sample_allowance_s=allowance)
-        result[key] = adopted if adopted>0 else value
+                decision["method"] = "supplied_duration"
+        if decision["method"]=="half_second_grid":
+            decision["grid_s"] = adopted
+        result[key] = adopted
         if basis is not None:
             basis[key] = decision
-    # Adjacent stages with slow edges can scatter measured pauses around a
-    # shared nominal duration. Pool only close pauses bracketing the same
-    # grid line; leave distinctly repeated shorter/longer classes intact.
-    families = {}
-    for key,value in times.items():
-        if key.startswith("gap") and value >= .5:
-            families.setdefault(round(2*value)/2,[]).append((key,value))
-    for nominal,members in families.items():
-        values = np.sort([v for _,v in members])
-        if len(values)<3 or not values[0]<nominal<values[-1]:
-            continue
-        spread = min(.25,nominal*.25)
-        if max(abs(values-nominal))>spread or abs(np.mean(values)-nominal)>spread/4:
-            continue
-        split = int(np.argmax(np.diff(values)))+1
-        low,high = values[:split],values[split:]
-        # At one-decimal report precision, a marginal split inside the
-        # scatter band is insufficient evidence for two nominal pauses.
-        width = max(np.ptp(low),np.ptp(high),2*dt)
-        separation = min(high)-max(low)
-        distinct = min(len(low),len(high))>=2 and separation>3*width+.05
-        if not distinct:
-            result.update({key:nominal for key,_ in members})
-        if basis is not None:
-            keys = [key for key,_ in members]
-            for key in keys:
-                basis[key].update(family_members=keys, family_grid_s=nominal,
-                                  split_separation_s=float(separation), split_threshold_s=float(3*width+.05))
-                if not distinct:
-                    basis[key]["method"] = "shared_pause_nominal"
     return result
 
 

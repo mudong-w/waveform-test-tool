@@ -166,10 +166,7 @@ def analyze(csv_path,out,threshold,gap,packet_gap,stages,baseline,screen=None,du
     profiles = read_profiles(profile, [key for key,_,_ in parts if key.startswith("t")])
     supplied_profiles = {k: dict(v) for k,v in profiles.items()}
     duration_basis = {}
-    durations_s = report_durations(parts,dt,phase is not None,basis=duration_basis)
-    for key in settings:
-        duration_basis[key].update(automatic_s=durations_s[key], final_source="durations_file")
-    durations_s.update(settings)
+    durations_s = report_durations(parts,dt,phase is not None,basis=duration_basis,overrides=settings)
     packet_summary = {}
     adopted = {}
     data = out/"data"

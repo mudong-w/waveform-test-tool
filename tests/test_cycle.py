@@ -180,19 +180,21 @@ class PulseRecordTest(unittest.TestCase):
             demo(folder)
             source = folder / "waveform.csv"
             calibration = folder / "calibration.json"
-            calibration.write_text('{"gap1": 1, "t1": 3.1}', encoding="utf-8")
+            calibration.write_text('{"gap1": 1.1, "t1": 3.3}', encoding="utf-8")
             target = folder / "report"
             with new_run(target) as out:
                 analyze(source, out, 3, .35, .05, 1, 0, durations=calibration)
             meta = json.loads((target/"data/report.json").read_text(encoding="utf-8"))
-            self.assertAlmostEqual(meta["period_s"],4.1)
+            self.assertAlmostEqual(meta["period_s"],4.5)
+            self.assertEqual(meta["adopted"]["durations_s"],{"gap1":1.,"t1":3.5})
+            self.assertEqual(meta["duration_basis"]["t1"]["supplied_s"],3.3)
             self.assertAlmostEqual(meta["measured_period_s"],4)
             self.assertEqual((target/"data/waveform.csv").read_bytes(),source.read_bytes())
-            self.assertIn("4.1 s",(target/"说明.txt").read_text(encoding="utf-8-sig"))
+            self.assertIn("4.5 s",(target/"说明.txt").read_text(encoding="utf-8-sig"))
             book = target/"汇总表.xlsx"
             wb = load_workbook(book)
-            self.assertAlmostEqual(wb["参数"]["B1"].value,4.1)
-            self.assertAlmostEqual(wb["参数"]["C4"].value,4.1)
+            self.assertAlmostEqual(wb["参数"]["B1"].value,4.5)
+            self.assertAlmostEqual(wb["参数"]["C4"].value,4.5)
             wb.close()
             with ZipFile(book) as archive:
                 images = [archive.read(k) for k in archive.namelist() if k.startswith("xl/media/")]

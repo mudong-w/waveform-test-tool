@@ -24,12 +24,12 @@ class ModulationTest(unittest.TestCase):
                 times = report_durations(parts,dt,False,basis=basis)
                 self.assertEqual([times[f"gap{n}"] for n in range(1,7)],[4,1,1,1,1,1])
                 self.assertEqual(sum(times.values()),100)
-                self.assertEqual(basis["gap2"]["method"],"shared_pause_nominal")
+                self.assertEqual(basis["gap2"]["method"],"half_second_grid")
 
         values = report_durations([("gap1",0,1640),("t1",1640,3273)],dt,False)
-        self.assertEqual(values,{"gap1":4.1,"t1":4.1})
+        self.assertEqual(values,{"gap1":4.0,"t1":4.0})
 
-    def test_pause_families_and_independent_cycle_sum(self):
+    def test_half_second_boundaries_and_independent_cycle_sum(self):
         def durations(gaps):
             parts = []
             start = 0
@@ -40,8 +40,13 @@ class ModulationTest(unittest.TestCase):
             return report_durations(parts,.001,False)
         close = durations([1.83,2.05,2.12])
         self.assertEqual(sum(close.values()),18)
-        separate = durations([1.8,1.81,2.18,2.2])
-        self.assertNotEqual(separate["gap1"],separate["gap4"])
+        cases = [(1.8,2.),(2.2,2.),(4.1,4.),(4.249,4.),(4.25,4.5),
+                 (4.4,4.5),(4.749,4.5),(4.75,5.),(.2,.2),(.08,.08)]
+        for measured,expected in cases:
+            with self.subTest(measured=measured):
+                self.assertEqual(durations([measured])["gap1"],expected)
+        # read_trace infers dt from timestamp differences.
+        self.assertEqual(report_durations([("t1",0,1700)],.0025-1e-15,False)["t1"],4.5)
 
     def test_sweep_with_final_hold(self):
         x = np.arange(.05,8,.1)

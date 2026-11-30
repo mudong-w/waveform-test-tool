@@ -108,15 +108,21 @@ def repeated_ramps(x,y,measured,noise):
     return runs
 
 
+def covers_stage(points, measured):
+    if len(points)<5:
+        return False
+    x = np.asarray(points)[:,0]
+    spacing = np.median(np.diff(x))
+    return (spacing>0 and max(x[0],measured-x[-1])<=max(.08*measured,2*spacing)
+            and max(np.diff(x))<=max(4*spacing,.045*measured))
+
+
 def window_profile(points, measured, duration, frequency=False):
     """Use full-stage fits only when the evidence covers the stage."""
-    if len(points)<5 or len(points)>1500:
+    if len(points)>1500 or not covers_stage(points,measured):
         return None
     x,y = np.asarray(points,dtype=float).T
     spacing = np.median(np.diff(x))
-    if (spacing<=0 or max(x[0],measured-x[-1])>max(.08*measured,2*spacing)
-            or max(np.diff(x))>max(4*spacing,.045*measured)):
-        return None
     noise = max(.6,.012*np.median(y))
     spans = fit_spans(x,y,noise)
     edges = [0.]

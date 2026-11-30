@@ -57,6 +57,43 @@ def frequency_windows(volts, dt, threshold, baseline, packet_gap, grouped):
     return points
 
 
+def recover_frequency_windows(volts, dt, threshold, baseline, packet_gap, points):
+    """Re-measure weak pulse pairs in gaps in an otherwise resolved trace."""
+    if len(points)<3:
+        return points
+    times,rates = np.asarray(points).T
+    extra = frequency_windows(volts,dt,threshold/2,baseline,packet_gap,False)
+    # Require agreement with the original detector on neighboring strong
+    # pulses. Never synthesize a frequency by interpolating across a hole.
+    additions = []
+    matching = 0
+    for x,y in extra:
+        k = np.searchsorted(times,x)
+        near = min((i for i in (k-1,k) if 0<=i<len(times)),key=lambda i:abs(times[i]-x))
+        if abs(rates[near]-y)>max(2,.04*y):
+            continue
+        if abs(times[near]-x)<=.14:
+            matching += 1
+        else:
+            additions.append((x,y))
+    return sorted(points+additions) if matching>=3 else points
+
+
+def pulses_cross_pause(volts, dt, threshold, baseline, windows):
+    """Reject envelope troughs that still contain clocked bipolar pulses."""
+    pair = bipolar_events(volts,threshold/2,baseline)
+    if pair is None:
+        return False
+    events,signs = pair
+    for (_,end),(start,_) in zip(windows,windows[1:]):
+        a,b = np.searchsorted(events,np.rint(np.array([end,start])*len(volts)))
+        if b-a>=2 and a>=3 and b+3<=len(events):
+            ids = slice(a-3,b+3)
+            if alternating_rate(events[ids],signs[ids],dt) is not None:
+                return True
+    return False
+
+
 def resolved_intervals(times, rates, dt):
     """Summarize contiguous, sufficiently resolved intervals over elapsed time."""
     times, rates = np.asarray(times), np.asarray(rates)

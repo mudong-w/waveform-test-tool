@@ -2,10 +2,30 @@ import unittest
 
 import numpy as np
 
-from waveform_test.peak_frequency import frequency_windows, resolved_intervals
+from waveform_test.peak_frequency import frequency_windows, pulses_cross_pause, recover_frequency_windows, resolved_intervals
+from waveform_test.modulation import window_profile
 
 
 class PeakDetectTest(unittest.TestCase):
+    def test_weak_pulses_restore_plateau_but_silence_remains_unresolved(self):
+        dt = .0025
+        v = np.zeros(3200)
+        for n,sec in enumerate(np.arange(0,8,1/80)):
+            i = 2*int(sec/(2*dt))
+            level = 2 if sec<1.5 else 10
+            sign = 1 if n%2 else -1
+            v[i:i+2] = [sign*level,-sign*level]
+        weak_gap = [(0,.05),(.12,1)]
+        self.assertTrue(pulses_cross_pause(v,dt,3,0,weak_gap))
+        points = frequency_windows(v,dt,3,0,.05,False)
+        self.assertIsNone(window_profile(points,8,8,True))
+        recovered = recover_frequency_windows(v,dt,3,0,.05,points)
+        self.assertEqual(window_profile(recovered,8,8,True),[[0,80],[1,80]])
+        v[:600] = 0
+        self.assertFalse(pulses_cross_pause(v,dt,3,0,weak_gap))
+        points = frequency_windows(v,dt,3,0,.05,False)
+        self.assertIsNone(window_profile(recover_frequency_windows(v,dt,3,0,.05,points),8,8,True))
+
     def test_alternating_bipolar_buckets_across_rate_change(self):
         dt = .0025
         volts = np.zeros(1600)

@@ -78,4 +78,8 @@ def run_waveform_test(output_directory: str | None = None, resource: str | None 
                 result.update(status="complete", screen_source=summary["screen_source"],
                               description=(out / "说明.txt").read_text(encoding="utf-8-sig"),
                               files={key: str(target / name) for key, name in files.items()})
+                if pending := summary.get("trend_review"):
+                    result.update(status="needs_review", trend_review=pending,
+                                  period_s=summary["period_s"],
+                                  reason="已确认周期。部分幅频曲线的采用值待复核，详见说明和实测窗口。")
     return result

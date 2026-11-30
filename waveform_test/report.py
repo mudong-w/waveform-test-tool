@@ -13,8 +13,8 @@ from .analysis import read_trace, identify_cycle, pulse_measurements
 from .storage import write_json
 from .profiles import active_windows, describe_profile, range_label, read_profiles, report_points
 from .nominal import packet_levels, phase_values, report_durations, voltage_level
-from .modulation import window_profile
-from .peak_frequency import frequency_windows, resolved_intervals
+from .modulation import covers_stage, window_profile
+from .peak_frequency import frequency_windows, pulses_cross_pause, recover_frequency_windows, resolved_intervals
 
 
 def time_label(seconds):
@@ -24,35 +24,11 @@ def time_label(seconds):
 def plot_trace(axis, xy, color, grouped=False):
     x,y = np.asarray(xy,dtype=float)
     if grouped and len(x)>1:
-        # Separate on/off strokes so a hundred packets do not paint a solid block.
+        # Use lighter vertical edges to retain the switching times in dense trains.
         jumps = np.flatnonzero((np.diff(x)==0) & ((y[:-1]==0) != (y[1:]==0)))+1
+        axis.vlines(x[jumps],y[jumps-1],y[jumps],color=color,lw=.45,alpha=.32)
         x,y = np.insert(x,jumps,np.nan),np.insert(y,jumps,np.nan)
     axis.plot(x,y,color=color,lw=1.3,solid_capstyle="butt")
-
-
-def envelope_trace(x, y, tolerance):
-    """Preserve ramps and corners to a bounded vertical deviation in Vpp."""
-    x,y = np.asarray(x),np.asarray(y)
-    if len(y)<3 or tolerance<=0:
-        return x,y
-    middle = float(np.median(y))
-    if np.max(abs(y-middle))<=tolerance:
-        return [x[0],x[-1]],[middle]*2
-    keep = {0,len(x)-1}
-    pending = [(0,len(x)-1)]
-    while pending:
-        left,right = pending.pop()
-        if right-left<=1:
-            continue
-        inside = x[left+1:right]
-        error = abs(y[left+1:right]-np.interp(inside,x[[left,right]],y[[left,right]]))
-        peak = int(np.argmax(error))
-        if error[peak]>tolerance:
-            mid = left+peak+1
-            keep.add(mid)
-            pending.extend([(left,mid),(mid,right)])
-    indices = sorted(keep)
-    return x[indices],y[indices]
 
 
 def envelope_shift(cyan, indices, signal):
@@ -213,6 +189,12 @@ def analyze(csv_path,out,threshold,gap,packet_gap,stages,baseline,screen=None,du
         trace_t = t[i:j]
         is_active = key.startswith("t")
         ft,hz,group,packet_hz = pulse_measurements(trace_t,source,dt,threshold,baseline,packet_gap) if is_active and phase is None else ([],[],None,None)
+        windows = active_windows(source,threshold,baseline,dt,packet_gap) if group is not None else None
+        if windows is not None:
+            periods = np.diff([left for left,_ in windows])*measured
+            if (len(periods)<2 or np.any(abs(periods*group-1)>.22)
+                    or (peak_detect is not False and pulses_cross_pause(source,dt,threshold,baseline,windows))):
+                windows = group = packet_hz = None
         curves = profiles.get(key, {})
         estimates = []
         method = "unresolved"
@@ -223,13 +205,14 @@ def analyze(csv_path,out,threshold,gap,packet_gap,stages,baseline,screen=None,du
                 estimates = frequency_windows(source,dt,threshold,baseline,packet_gap,group is not None)
             if estimates:
                 method = "alternating_bipolar_buckets"
+                if windows is None and not covers_stage(estimates,measured):
+                    estimates = recover_frequency_windows(source,dt,threshold,baseline,packet_gap,estimates)
             else:
                 estimates = resolved_intervals(np.asarray(ft)-t[i],hz,dt)
                 if estimates:
                     method = "resolved_pulse_intervals"
             if estimates:
                 measured_frequency[key] = [(cursor+x*duration/measured,y) for x,y in estimates]
-        windows = active_windows(source,threshold,baseline,dt,packet_gap) if group is not None else None
         if windows:
             packet_windows[key] = windows
             if len(windows)>=3:
@@ -306,6 +289,10 @@ def analyze(csv_path,out,threshold,gap,packet_gap,stages,baseline,screen=None,du
     if supplied_profiles:
         report["reviewed_profiles"] = supplied_profiles
     nominal = dict(period_s=cursor,durations_s=durations_s,profiles=profiles,packets=packet_summary)
+    pending = {r["stage"]: [q for q in ("amplitude_vpp","frequency_hz")
+                             if q not in profiles.get(r["stage"],{})]
+               for r in rows if r["stage"].startswith("t") and not phase}
+    report["trend_review"] = {k:v for k,v in pending.items() if v}
     report["adopted"] = nominal
     if phase:
         cycle = v[parts[0][1]:parts[-1][2]]
@@ -356,41 +343,29 @@ def analyze(csv_path,out,threshold,gap,packet_gap,stages,baseline,screen=None,du
         plt.close(fig)
     fig,axes = plt.subplots(2,1,sharex=True,figsize=(12,5.6),layout="constrained")
     signed_trace = phase and not any("amplitude_vpp" in c for c in profiles.values())
-    for r,(x,y),(ft,hz) in zip(rows,envelope,freq_points):
-        curves = adopted.get(r["stage"], {})
-        if r["stage"].startswith("gap"):
-            for ax,color in zip(axes,["#077d86","#2154a4"]):
+    for index,r in enumerate(rows):
+        key = r["stage"]
+        curves = adopted.get(key,{})
+        for ax,quantity,color in zip(axes,("amplitude_vpp","frequency_hz"),("#077d86","#2154a4")):
+            if key.startswith("gap"):
                 ax.plot([r["start_s"],r["end_s"]],[0,0],color=color)
-        else:
-            amplitude = curves.get("amplitude_vpp") or packet_envelopes.get(r["stage"])
-            if signed_trace:
-                i,j = r["i"],r["j"]
-                amplitude = (r["start_s"] + np.arange(j-i)*r["duration_s"]/(j-i), v[i:j])
-            elif amplitude is None:
-                amplitude = envelope_trace(x,y,.015*r["vpp"])
-            plot_trace(axes[0],amplitude,"#077d86",r["stage"] in packet_windows)
-            if "frequency_hz" in curves:
-                plot_trace(axes[1],curves["frequency_hz"],"#2154a4",r["stage"] in packet_windows)
-            elif phase:
-                axes[1].plot([r["start_s"],r["end_s"]],[paired["pulse_rate_hz"]]*2,color="#2154a4")
-            elif points := measured_frequency.get(r["stage"]):
-                px,py = np.asarray(points).T
-                if r["stage"] in packet_windows:
-                    for a,b in packet_windows[r["stage"]]:
-                        lo,hi = r["start_s"]+np.array([a,b])*r["duration_s"]
-                        sel = (px>=lo)&(px<=hi)
-                        if sel.any():
-                            plot_trace(axes[1],(np.r_[lo,px[sel],hi],np.r_[py[sel][0],py[sel],py[sel][-1]]),"#2154a4")
+                continue
+            trace = curves.get(quantity)
+            if phase and trace is None:
+                if quantity=="frequency_hz":
+                    trace = ([r["start_s"],r["end_s"]],[paired["pulse_rate_hz"]]*2)
                 else:
-                    breaks = np.flatnonzero(np.diff(px)>.35*r["duration_s"]/r["measured_s"])+1
-                    for indices in np.split(np.arange(len(px)), breaks):
-                        axes[1].plot(px[indices],py[indices],color="#2154a4",marker=".",ms=2)
-            elif r["packet_pulse_hz"] is None:
-                axes[1].text((r["start_s"]+r["end_s"])/2,.5,"?",ha="center",
-                             transform=axes[1].get_xaxis_transform())
-            else:
-                # The packet-level statistic has no within-stage time series.
-                axes[1].plot([r["start_s"],r["end_s"]],[r["packet_pulse_hz"]]*2,ls=":",color="#2154a4")
+                    i,j = r["i"],r["j"]
+                    trace = (r["start_s"]+np.arange(j-i)*r["duration_s"]/(j-i),v[i:j])
+            if trace is None:
+                ax.text((r["start_s"]+r["end_s"])/2,.48,"Review",ha="center",
+                        color="#785d33",transform=ax.get_xaxis_transform())
+                continue
+            plot_trace(ax,trace,color,key in packet_windows)
+            if index and rows[index-1]["stage"].startswith("gap"):
+                ax.vlines(r["start_s"],0,trace[1][0],color=color,lw=1)
+            if rows[(index+1)%len(rows)]["stage"].startswith("gap"):
+                ax.vlines(r["end_s"],0,trace[1][-1],color=color,lw=1)
         if r["stage"].startswith("t"):
             for ax in axes:
                 ax.axvspan(r["start_s"],r["end_s"],color="#4982ac",alpha=.08)
@@ -407,6 +382,10 @@ def analyze(csv_path,out,threshold,gap,packet_gap,stages,baseline,screen=None,du
     fig.savefig(trend,dpi=135)
     plt.close(fig)
     lines = [f"每轮 {time_label(cursor)}。"]
+    if report["trend_review"]:
+        missing = "、".join(k+" "+"/".join("幅度" if q=="amplitude_vpp" else "频率" for q in quantities)
+                            for k,quantities in report["trend_review"].items())
+        lines.append("趋势待复核（图中 Review）："+missing+"。实测窗口已留档。")
     if phase:
         lines.append(f'同一相序的完整波形频率 {paired["waveform_rate_hz"]} Hz，'
                      f'脉冲重复频率 {paired["pulse_rate_hz"]} Hz。整轮峰峰值 {paired["cycle_vpp"]} Vpp'
@@ -484,10 +463,8 @@ def analyze(csv_path,out,threshold,gap,packet_gap,stages,baseline,screen=None,du
             amplitude = paired["pulses"][index]["pulse_vpp"] if amplitude is None else amplitude
             rate = paired["pulse_rate_hz"] if rate is None else rate
         elif key.startswith("t"):
-            amplitude = round(r["vpp"]) if amplitude is None else amplitude
-            if rate is None:
-                evidence = measured_frequency.get(key,[])
-                rate = range_label(evidence,"Hz") if evidence else "未确认"
+            amplitude = "待复核" if amplitude is None else amplitude
+            rate = "待复核" if rate is None else rate
         summary_sheet.append([key,r["start_s"],r["end_s"],r["duration_s"],amplitude,rate,
                               *(summary.get(k) for k in ("group_hz","gap_s","count","min_v","max_v"))])
     for col in "ABCDEFGHIJK":

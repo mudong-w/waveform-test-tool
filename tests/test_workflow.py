@@ -12,6 +12,21 @@ from waveform_test.workflow import run_waveform_test
 
 
 class UnifiedWorkflowTest(unittest.TestCase):
+    def test_confirmed_period_with_unresolved_frequency_is_a_review(self):
+        import numpy as np
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            t = np.arange(8000)*.001
+            v = np.where((np.arange(8000)%2000)<1000,5.,0.)
+            csv_path = root/"waveform.csv"
+            np.savetxt(csv_path,np.c_[t,v],delimiter=",",header="time_s,CH1_V",comments="")
+            result = run_waveform_test(str(root/"review"),csv_file=str(csv_path),threshold_v=2)
+            self.assertEqual(result["status"],"needs_review")
+            self.assertAlmostEqual(result["period_s"],2)
+            self.assertIn("frequency_hz",result["trend_review"]["t1"])
+            self.assertIn("趋势待复核",result["description"])
+            self.assertTrue(Path(result["files"]["trend_image"]).is_file())
+
     def test_single_mcp_tool_and_replay_delivery(self):
         tools = asyncio.run(server.list_tools())
         self.assertEqual([tool.name for tool in tools], ["run_waveform_test"])

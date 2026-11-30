@@ -55,6 +55,34 @@ def envelope_trace(x, y, tolerance):
     return x[indices],y[indices]
 
 
+def envelope_shift(cyan, indices, signal):
+    """Register a continuous pulse envelope using resolved amplitude changes."""
+    rows = np.arange(cyan.shape[0])[:,None]
+    top = np.min(np.where(cyan,rows,cyan.shape[0]),axis=0)
+    bottom = np.max(np.where(cyan,rows,-1),axis=0)
+    height = np.maximum(0,bottom-top)
+    high,low = np.zeros(800),np.zeros(800)
+    np.maximum.at(high,indices,signal)
+    np.minimum.at(low,indices,signal)
+    def normalize(values, resolution):
+        # At the screen scale neighboring pixels can belong to the same pulse.
+        smooth = np.lib.stride_tricks.sliding_window_view(values,9).max(axis=1)
+        lo,hi = np.quantile(smooth,[.1,.9])
+        if hi-lo<resolution:
+            raise ValueError("同帧包络缺少可分辨的幅度变化，截图横轴对齐待复核")
+        return (smooth-lo)/(hi-lo)
+    observed = normalize(height,6)
+    predicted = normalize(high-low,max(np.ptp(signal)*.08,1e-9))
+    bounds = np.arange(36,len(predicted)-36)
+    costs = {s: np.mean(np.minimum(abs(observed[bounds+s]-predicted[bounds]),2))
+             for s in range(-35,36)}
+    shift = min(costs,key=lambda s:(costs[s],abs(s)))
+    distant = min(cost for s,cost in costs.items() if abs(s-shift)>5)
+    if costs[shift]>.15 or distant<=costs[shift]+.005:
+        raise ValueError("截图与采样的幅度转折未能唯一对齐，请复核同帧记录")
+    return shift
+
+
 def screen_project(path, segments, t, volts, threshold, baseline, volts_per_div=None):
     """Match digitized activity to the native 800x480 full-width CH1 display."""
     img = Image.open(path).convert("RGB")
@@ -64,28 +92,30 @@ def screen_project(path, segments, t, volts, threshold, baseline, volts_per_div=
     cyan = (pixels[:,:,1]>150) & (pixels[:,:,2]>150) & (pixels[:,:,0]<95)
     if not cyan[:,:10].any() or not cyan[:,-10:].any():
         raise ValueError("屏幕两端未见 CH1 走线，请等待长记录铺满全宽")
-    cyan[cyan.mean(axis=1)>.95] = False
-    actual = cyan.sum(axis=0)>12
+    activity = cyan.copy()
+    activity[activity.mean(axis=1)>.95] = False
+    actual = activity.sum(axis=0)>12
     indices = np.minimum(799, np.arange(len(t))*800//len(t))
     reference = np.bincount(indices, weights=(abs(volts-baseline)>=threshold), minlength=800)>0
-    if np.mean(actual[:12] == reference[:12]) < .15 and not actual[:12].any():
-        raise ValueError("屏幕左端与采样不符，请检查长记录是否铺满屏幕")
     def edges(mask):
         return np.flatnonzero(mask[1:] != mask[:-1])+1
     # Match gap edges with the same direction. Small packet gaps can add extra edges.
     wanted = [p for p in edges(reference) if 8<=p<792 and
               (not reference[p-7:p].any() or not reference[p:p+7].any())]
-    if len(wanted)<2:
-        raise ValueError("原生截图缺少可校准的间隔边缘")
     possible = range(-35,36)
     def cost(shift):
         bounds = np.arange(40,760)
         return np.mean(actual[bounds+shift] != reference[bounds])
     shift = min(possible,key=lambda s:(cost(s),abs(s)))
     boundaries = edges(actual)
-    if cost(shift)>.12 or any(not np.any((abs(boundaries-p-shift)<=4) &
-          (actual[boundaries]==reference[p])) for p in wanted):
-        raise ValueError("原生截图与采样的间隔边界未对齐，检查是否为同一帧")
+    aligned = len(wanted)>=2 and cost(shift)<=.12 and all(
+        np.any((abs(boundaries-p-shift)<=4) & (actual[boundaries]==reference[p]))
+        for p in wanted)
+    if not aligned:
+        shift = envelope_shift(cyan,indices,volts-baseline)
+        actual = cyan.sum(axis=0)>3
+    elif np.mean(actual[:12] == reference[:12]) < .15 and not actual[:12].any():
+        raise ValueError("屏幕左端与采样不符，请检查长记录是否铺满屏幕")
     def pixel(i):
         return round(i*800/len(t))+shift
     start,end = pixel(segments[0]["i"]),pixel(segments[-1]["j"])

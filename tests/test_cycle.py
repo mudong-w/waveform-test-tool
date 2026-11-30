@@ -5,10 +5,65 @@ import unittest
 from unittest.mock import patch
 import numpy as np
 from waveform_test.demo import demo
-from waveform_test.analysis import read_trace, find_cycle, identify_cycle, pulse_metrics, pulse_measurements
+from waveform_test.analysis import CycleUnconfirmed, read_trace, find_cycle, identify_cycle, pulse_metrics, pulse_measurements
 
 
 class PulseRecordTest(unittest.TestCase):
+    def test_local_repeats_in_a_composite_record(self):
+        from waveform_test.workflow import run_waveform_test
+        # X A B A A A: the right side and a hand-picked first A look alike.
+        # The visible predecessor of each candidate start also has to agree.
+        blocks = [np.r_[np.zeros(80),np.ones(width)*6] for width in (230,120,310,120,120,120)]
+        v = np.concatenate(blocks)
+        t = np.arange(len(v))*.001
+        for count in (None,1,4):
+            with self.assertRaises(CycleUnconfirmed):
+                identify_cycle(t,v,.001,1,.06,count,0)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source,screen = root/"waveform.csv",root/"screen-original.bmp"
+            np.savetxt(source,np.c_[t,v],delimiter=",",header="time_s,CH1_V",comments="")
+            from PIL import Image
+            Image.new("RGB",(800,480)).save(screen)
+            reply = run_waveform_test(str(root/"review"),csv_file=str(source),
+                                      threshold_v=1,stage_gap_s=.06)
+            self.assertEqual(reply["status"],"needs_review")
+            evidence = json.loads(Path(reply["observations_file"]).read_text(encoding="utf-8"))
+            self.assertIsNone(evidence["period_s"])
+            self.assertEqual(len(evidence["output_intervals"]),6)
+            self.assertEqual((Path(reply["data_directory"])/screen.name).read_bytes(),screen.read_bytes())
+            self.assertFalse((root/"review"/"cycle.png").exists())
+
+    def test_amplitude_steps_without_stage_gaps_on_native_grid(self):
+        from PIL import Image
+        from waveform_test.report import screen_project
+        samples = np.arange(48000)
+        t = samples*.0001
+        levels = np.array([6,14,10])[(samples//4000)%3]
+        v = np.where(samples%20<4,levels,0)
+        parts,repeat,visible,phase = identify_cycle(t,v,.0001,1,.35,None,0)
+        self.assertEqual([p[0] for p in parts],["t1","t2","t3"])
+        self.assertEqual(repeat-parts[0][1],12000)
+        self.assertGreater(visible,0)
+        self.assertIsNone(phase)
+        segments = [dict(stage=name,i=i,j=j,duration_s=(j-i)*.0001,
+                         end_s=(j-parts[0][1])*.0001) for name,i,j in parts]
+        with TemporaryDirectory() as tmp:
+            screen = Path(tmp)/"screen.bmp"
+            raster = np.zeros((480,800,3),dtype=np.uint8)
+            for x,h in enumerate(v.reshape(800,-1).max(axis=1)):
+                raster[240-5*h:241,x,1:] = 255
+            Image.fromarray(raster).save(screen)
+            project = screen_project(screen,segments,t,v,1,0)
+            self.assertEqual(len(project["objects"]),4)
+            self.assertAlmostEqual(project["objects"][0]["x1"],parts[0][1]/60,delta=2)
+            Image.fromarray(raster[:,::-1]).save(screen)
+            with self.assertRaises(ValueError):
+                screen_project(screen,segments,t,v,1,0)
+        v[:4000] *= 3
+        with self.assertRaises(CycleUnconfirmed):
+            identify_cycle(t,v,.0001,1,.35,None,0)
+
     def test_phase_order_with_automatic_and_explicit_gap(self):
         dt = .0001
         t = np.arange(770)*dt

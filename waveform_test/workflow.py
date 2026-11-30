@@ -7,7 +7,8 @@ import json
 import shutil
 
 from .report import analyze
-from .storage import new_run
+from .analysis import CycleUnconfirmed
+from .storage import new_run, write_json
 
 
 def run_waveform_test(output_directory: str | None = None, resource: str | None = None,
@@ -17,7 +18,8 @@ def run_waveform_test(output_directory: str | None = None, resource: str | None 
                       stages: int | None = None, durations_file: str | None = None,
                       profile_file: str | None = None, capture_file: str | None = None) -> dict:
     """采集 CH1 和同帧截图，调用内置标定工具并交付图、文字和 Excel。csv_file 用于离线回放。
-    成功时返回文字和文件绝对路径。需要补采或复核时返回原因和已保存的数据目录。
+    先保存当前记录。整轮周期按段序或相序复现确认，采集和截屏均无需等待空隙。
+    整轮未确认时返回已保存的原始数据、可见输出区间及复核原因。
     """
     if (csv_file and resource) or (not csv_file and (screen_file or capture_file)):
         raise ValueError("USB 采集自动保存同帧截图和仪器参数；回放时请提供配套的 CSV。")
@@ -58,6 +60,11 @@ def run_waveform_test(output_directory: str | None = None, resource: str | None 
                                   volts_per_div=info.get("volts_per_div"),
                                   peak_detect=("PEAKDETECT" in info["raw_preamble"].upper().split(",")
                                                if info.get("raw_preamble") else None))
+            except CycleUnconfirmed as error:
+                review = "周期复核.json"
+                write_json(raw / review, error.observations)
+                result.update(status="needs_review", reason=str(error), period_s=None,
+                              observations_file=str(target / "数据" / review))
             except (ValueError, OSError, RuntimeError, ImportError) as error:
                 result.update(status="needs_review", reason=str(error))
             else:
